@@ -19,13 +19,15 @@ Local Vite development serves the `/api/explain` and `/api/followup` routes usin
 
 ## Supabase setup
 
-Run [supabase/schema.sql](supabase/schema.sql) in the Supabase SQL editor. The schema enables user-scoped RLS for saved concepts and search history. The app requires a signed-in Supabase user and does not create anonymous sessions.
+Run [supabase/schema.sql](supabase/schema.sql) in the Supabase SQL editor. The schema enables user-scoped RLS for saved concepts and search history. Users can continue without OTP through an anonymous Supabase guest session; the entered email or phone is not verified, linked, or stored. Guest history cannot be recovered after signing out or clearing browser data. Verified email/phone sign-in remains available when providers are configured.
 
 Email sign-in uses Supabase Auth. The app accepts an email OTP; if the project's email template sends a magic link instead, following that one-time link also signs the user in. To send a numeric email OTP, configure custom SMTP and update the Magic Link or OTP email template to include `{{ .Token }}`. Add the production URL and local development URL to Supabase Auth's allowed redirect URLs.
 
 Phone OTP is supported for Indian mobile numbers: enter the 10-digit number and the app adds `+91`. Supabase Phone sign-in and an SMS provider must be enabled and configured; this project currently has Phone sign-in disabled.
 
 The project's built-in email sender is currently limited to 2 emails per hour. Custom SMTP is required to raise that limit, and the sender's own quota still applies. Respect Supabase and SMS-provider rate limits; do not bypass them.
+
+Anonymous guest sessions are still subject to Supabase's rate limits. Enable CAPTCHA in Supabase Auth if needed to protect public guest sign-in from abuse.
 
 Searches are stored with the signed-in user's ID, query, learning level, and timestamp. Row Level Security restricts each account to its own history. Users can review or clear their history in the app.
 

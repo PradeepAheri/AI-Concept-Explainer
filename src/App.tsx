@@ -197,11 +197,10 @@ function App() {
     let active = true
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
       if (!active) return
-      const sessionUser = session?.user
-      const authenticatedUser = sessionUser && !sessionUser.is_anonymous ? sessionUser : null
-      setUser(authenticatedUser)
+      const sessionUser = session?.user ?? null
+      setUser(sessionUser)
       setAuthLoading(false)
-      if (!authenticatedUser) {
+      if (!sessionUser) {
         setSaved([])
         setSearchHistory([])
         setLesson(null)
@@ -214,19 +213,7 @@ function App() {
     void client.auth.getSession().then(({ data, error }) => {
       if (!active) return
       if (error) setAuthError(`Could not restore your sign-in: ${error.message}`)
-      const sessionUser = data.session?.user
-      if (sessionUser?.is_anonymous) {
-        void client.auth.signOut().then(({ error: signOutError }) => {
-          if (signOutError && active) {
-            setAuthError(`Could not clear the previous guest session: ${signOutError.message}`)
-          }
-        }).catch((signOutError: unknown) => {
-          if (active) {
-            setAuthError(`Could not clear the previous guest session: ${signOutError instanceof Error ? signOutError.message : 'Unexpected error.'}`)
-          }
-        })
-      }
-      setUser(sessionUser && !sessionUser.is_anonymous ? sessionUser : null)
+      setUser(data.session?.user ?? null)
       setAuthLoading(false)
     })
 
@@ -311,6 +298,40 @@ function App() {
         : 'Check your phone for the one-time code.')
     } catch (error) {
       setAuthError(`Could not send a sign-in code: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const continueAsGuest = async () => {
+    const client = supabase
+    if (!client) return
+    const contact = authContact.trim()
+    if (authMethod === 'email' && !contact) {
+      setAuthError('Enter an email address to continue as a guest.')
+      return
+    }
+    if (authMethod === 'phone' && !toIndianPhoneNumber(contact)) {
+      setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
+      return
+    }
+
+    setAuthBusy(true)
+    setAuthError('')
+    setAuthNotice('')
+    try {
+      const { data, error } = await client.auth.signInAnonymously()
+      if (error) {
+        setAuthError(`Could not start guest access: ${error.message}`)
+        return
+      }
+      if (!data.session?.user) {
+        setAuthError('Guest access did not return a session. Please try again.')
+        return
+      }
+      setUser(data.session.user)
+    } catch (error) {
+      setAuthError(`Could not start guest access: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
     } finally {
       setAuthBusy(false)
     }
@@ -487,8 +508,8 @@ function App() {
         <section className="auth-card">
           <div className="brand-mark"><BrainCircuit /></div>
           <p className="eyebrow">AI CONCEPT EXPLAINER</p>
-          <h1>Sign in to start learning</h1>
-          <p className="auth-description">Your searches and saved concepts will be kept securely in your Supabase account.</p>
+          <h1>Continue to your learning</h1>
+          <p className="auth-description">Enter an email or Indian mobile number to open a guest session without OTP. The contact is not verified, linked to the session, or stored; guest history is only recoverable in this browser.</p>
           {!supabase && <p className="error-banner" role="alert"><AlertCircle />Supabase is not configured. Add the Supabase URL and anon key to the app environment.</p>}
           <div className="auth-methods" aria-label="Sign-in method">
             <button type="button" className={authMethod === 'email' ? 'selected' : ''} onClick={() => {
@@ -504,11 +525,11 @@ function App() {
               setAuthNotice('')
             }}><Phone />Phone</button>
           </div>
-          {authMethod === 'phone' && <p className="auth-hint">Enter a 10-digit Indian mobile number; the app adds +91. Phone OTP requires Supabase Phone sign-in and an SMS provider such as Twilio to be configured.</p>}
-          {authMethod === 'email' && <p className="auth-hint">The current Supabase email template sends a one-time sign-in link. Numeric email codes require custom SMTP and an OTP template.</p>}
+          {authMethod === 'phone' && <p className="auth-hint">Enter a 10-digit Indian mobile number; the app adds +91. Verified SMS sign-in requires Supabase Phone sign-in and an SMS provider such as Twilio.</p>}
+          {authMethod === 'email' && <p className="auth-hint">Verified email sign-in currently sends a one-time link. Numeric email codes require custom SMTP and an OTP template.</p>}
           <form className="auth-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault()
-            void sendOtp()
+            void continueAsGuest()
           }}>
             <label htmlFor="auth-contact">{authMethod === 'email' ? 'Email address' : 'Indian mobile number'}</label>
             {authMethod === 'email' ? (
@@ -545,7 +566,10 @@ function App() {
               </div>
             )}
             <button className="generate-button" type="submit" disabled={!supabase || authBusy}>
-              {authBusy ? 'Sending...' : authMethod === 'email' ? 'Send sign-in email' : 'Send SMS code'}
+              {authBusy ? 'Opening guest session...' : 'Continue without OTP'}
+            </button>
+            <button className="text-button" type="button" onClick={() => void sendOtp()} disabled={!supabase || authBusy}>
+              {authMethod === 'email' ? 'Use verified email sign-in instead' : 'Use verified SMS sign-in instead'}
             </button>
           </form>
           {otpSent && (
@@ -591,7 +615,7 @@ function App() {
         <button className="nav-item" onClick={() => document.getElementById('quiz')?.scrollIntoView()}><Trophy />My quizzes</button>
       </nav>
       <div className="sidebar-footer">
-        <div className="profile"><div className="avatar">{(user.email ?? user.phone ?? 'S').slice(0, 1).toUpperCase()}</div><div><strong>{user.email ?? user.phone ?? 'Student'}</strong><small>Signed in</small></div><button className="sign-out-button" onClick={() => void signOut()} aria-label="Sign out"><LogOut /></button></div>
+        <div className="profile"><div className="avatar">{(user.is_anonymous ? 'G' : (user.email ?? user.phone ?? 'S')).slice(0, 1).toUpperCase()}</div><div><strong>{user.is_anonymous ? 'Guest learner' : (user.email ?? user.phone ?? 'Student')}</strong><small>{user.is_anonymous ? 'Demo session' : 'Signed in'}</small></div><button className="sign-out-button" onClick={() => void signOut()} aria-label="Sign out"><LogOut /></button></div>
       </div>
     </aside>
   )
