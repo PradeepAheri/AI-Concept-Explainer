@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   AlertCircle, ArrowLeft, Bookmark, BookOpen, BrainCircuit, Check, ChevronRight, Clock3,
-  GraduationCap, Home, Languages, Library, Menu, MessageCircle, Moon,
-  Send, Sparkles, Trophy, Volume2,
+  GraduationCap, History as HistoryIcon, Home, Languages, Library, LogOut, Mail, Menu,
+  MessageCircle, Moon, Phone, Send, Sparkles, Trash2, Trophy, Volume2,
 } from 'lucide-react'
+import type { User } from '@supabase/supabase-js'
 import './App.css'
 import { supabase } from './lib/supabase'
 
@@ -30,6 +31,7 @@ const popularTopics = [
 ]
 
 type ConceptTemplate = Omit<Lesson, 'topic' | 'level'>
+type SearchHistoryEntry = { id: string; query: string; level: Level; created_at: string }
 
 const conceptLibrary: Record<string, ConceptTemplate> = {
   photosynthesis: {
@@ -153,11 +155,20 @@ function App() {
   const [lesson, setLesson] = useState<Lesson | null>(null)
   const [loading, setLoading] = useState(false)
   const [aiError, setAiError] = useState('')
-  const [saved, setSaved] = useState<Lesson[]>(() => {
-    const stored = localStorage.getItem('saved-concepts')
-    return stored ? JSON.parse(stored) as Lesson[] : []
-  })
+  const [saved, setSaved] = useState<Lesson[]>([])
+  const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([])
+  const [user, setUser] = useState<User | null>(null)
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase))
+  const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email')
+  const [authContact, setAuthContact] = useState('')
+  const [otp, setOtp] = useState('')
+  const [otpSent, setOtpSent] = useState(false)
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authError, setAuthError] = useState('')
+  const [authNotice, setAuthNotice] = useState('')
+  const [dataError, setDataError] = useState('')
   const [showSaved, setShowSaved] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [followUp, setFollowUp] = useState('')
@@ -168,46 +179,178 @@ function App() {
     if (!client) return
 
     let active = true
-    const loadSavedConcepts = async () => {
-      const { data: sessionData } = await client.auth.getSession()
-      let userId = sessionData.session?.user.id
-
-      if (!userId) {
-        const { data: anonymousData, error: anonymousError } =
-          await client.auth.signInAnonymously()
-        if (anonymousError) return
-        userId = anonymousData.user?.id
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      if (!active) return
+      const sessionUser = session?.user
+      const authenticatedUser = sessionUser && !sessionUser.is_anonymous ? sessionUser : null
+      setUser(authenticatedUser)
+      setAuthLoading(false)
+      if (!authenticatedUser) {
+        setSaved([])
+        setSearchHistory([])
+        setLesson(null)
+        setShowSaved(false)
+        setShowHistory(false)
+        setChat([])
+        setAnswers({})
       }
-      if (!userId) return
-
-      const { data, error } = await client
-        .from('saved_concepts')
-        .select('lesson')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-
-      if (!error && data && active) {
-        const lessons = data.map((row) => row.lesson as Lesson)
-        setSaved(lessons)
-        localStorage.setItem('saved-concepts', JSON.stringify(lessons))
+    })
+    void client.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+      if (error) setAuthError(`Could not restore your sign-in: ${error.message}`)
+      const sessionUser = data.session?.user
+      if (sessionUser?.is_anonymous) {
+        void client.auth.signOut().then(({ error: signOutError }) => {
+          if (signOutError && active) {
+            setAuthError(`Could not clear the previous guest session: ${signOutError.message}`)
+          }
+        }).catch((signOutError: unknown) => {
+          if (active) {
+            setAuthError(`Could not clear the previous guest session: ${signOutError instanceof Error ? signOutError.message : 'Unexpected error.'}`)
+          }
+        })
       }
+      setUser(sessionUser && !sessionUser.is_anonymous ? sessionUser : null)
+      setAuthLoading(false)
+    })
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
     }
+  }, [])
 
-    void loadSavedConcepts()
+  const userId = user?.id
+  useEffect(() => {
+    const client = supabase
+    if (!client || !userId) return
+
+    let active = true
+    void (async () => {
+      const [savedResult, historyResult] = await Promise.all([
+        client.from('saved_concepts')
+          .select('lesson')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false }),
+        client.from('search_history')
+          .select('id, query, level, created_at')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(100),
+      ])
+      if (!active) return
+      const loadErrors: string[] = []
+      if (savedResult.error) loadErrors.push(`Could not load saved concepts: ${savedResult.error.message}`)
+      else setSaved((savedResult.data ?? []).map((row) => row.lesson as Lesson))
+      if (historyResult.error) loadErrors.push(`Could not load search history: ${historyResult.error.message}`)
+      else setSearchHistory((historyResult.data ?? []) as SearchHistoryEntry[])
+      setDataError(loadErrors.join(' '))
+    })()
     return () => {
       active = false
     }
-  }, [])
+  }, [userId])
+
+  const sendOtp = async () => {
+    const client = supabase
+    if (!client) return
+    const contact = authContact.trim()
+    if (authMethod === 'phone' && !/^\+[1-9]\d{7,14}$/.test(contact)) {
+      setAuthError('Enter your phone number in international format, for example +14155552671.')
+      return
+    }
+    if (authMethod === 'email' && !contact) {
+      setAuthError('Enter your email address.')
+      return
+    }
+
+    setAuthBusy(true)
+    setAuthError('')
+    setAuthNotice('')
+    try {
+      const result = authMethod === 'email'
+        ? await client.auth.signInWithOtp({
+            email: contact,
+            options: { shouldCreateUser: true, emailRedirectTo: window.location.origin },
+          })
+        : await client.auth.signInWithOtp({
+            phone: contact,
+            options: { shouldCreateUser: true },
+          })
+      if (result.error) {
+        setAuthError(`Could not send a sign-in code: ${result.error.message}`)
+        return
+      }
+      setOtpSent(true)
+      setAuthNotice(authMethod === 'email'
+        ? 'Check your email for a one-time sign-in link or code. You can enter the code below if your email contains one.'
+        : 'Check your phone for the one-time code.')
+    } catch (error) {
+      setAuthError(`Could not send a sign-in code: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const verifyOtp = async () => {
+    const client = supabase
+    if (!client) return
+    const token = otp.trim()
+    if (!token) {
+      setAuthError('Enter the one-time code from your message.')
+      return
+    }
+
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const result = authMethod === 'email'
+        ? await client.auth.verifyOtp({ email: authContact.trim(), token, type: 'email' })
+        : await client.auth.verifyOtp({ phone: authContact.trim(), token, type: 'sms' })
+      if (result.error) {
+        setAuthError(`Code verification failed: ${result.error.message}`)
+        return
+      }
+      if (!result.data.session?.user) {
+        setAuthError('The code was accepted, but no signed-in session was returned. Please request a new code.')
+        return
+      }
+      setUser(result.data.session.user)
+      setOtpSent(false)
+      setOtp('')
+    } catch (error) {
+      setAuthError(`Code verification failed: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
 
   const explain = async (selectedTopic = topic) => {
     const cleanTopic = selectedTopic.trim()
     if (!cleanTopic) return
+    const client = supabase
+    if (!client || !user) {
+      setAuthError('Sign in with email or phone to search and save your learning history.')
+      return
+    }
     setLoading(true)
     setAiError('')
+    setDataError('')
     setLesson(null)
     setShowSaved(false)
+    setShowHistory(false)
     setAnswers({})
     setChat([])
+    const { data: historyItem, error: historyError } = await client
+      .from('search_history')
+      .insert({ user_id: user.id, query: cleanTopic, level })
+      .select('id, query, level, created_at')
+      .single()
+    if (historyError) {
+      setDataError(`This search could not be saved to your history: ${historyError.message}`)
+    } else {
+      setSearchHistory((items) => [historyItem as SearchHistoryEntry, ...items].slice(0, 100))
+    }
     try {
       const response = await fetch('/api/explain', {
         method: 'POST',
@@ -232,35 +375,40 @@ function App() {
     }
   }
 
-  const saveLesson = () => {
-    if (!lesson) return
-    const next = [lesson, ...saved.filter((item) => item.topic !== lesson.topic)]
-    setSaved(next)
-    localStorage.setItem('saved-concepts', JSON.stringify(next))
-
+  const saveLesson = async () => {
+    if (!lesson || !user) return
     const client = supabase
     if (!client) return
-    void (async () => {
-      const { data: sessionData } = await client.auth.getSession()
-      let userId = sessionData.session?.user.id
-      if (!userId) {
-        const { data: anonymousData, error: anonymousError } =
-          await client.auth.signInAnonymously()
-        if (anonymousError) return
-        userId = anonymousData.user?.id
-      }
-      if (!userId) return
+    setDataError('')
+    const { error } = await client.from('saved_concepts').upsert(
+      { user_id: user.id, topic: lesson.topic, level: lesson.level, lesson },
+      { onConflict: 'user_id,topic' },
+    )
+    if (error) {
+      setDataError(`Could not save this concept: ${error.message}`)
+      return
+    }
+    setSaved((items) => [lesson, ...items.filter((item) => item.topic !== lesson.topic)])
+  }
 
-      await client.from('saved_concepts').upsert(
-        {
-          user_id: userId,
-          topic: lesson.topic,
-          level: lesson.level,
-          lesson,
-        },
-        { onConflict: 'user_id,topic' },
-      )
-    })()
+  const clearSearchHistory = async () => {
+    const client = supabase
+    if (!client || !user || !window.confirm('Clear all of your saved search history?')) return
+    setDataError('')
+    const { error } = await client.from('search_history').delete().eq('user_id', user.id)
+    if (error) {
+      setDataError(`Could not clear search history: ${error.message}`)
+      return
+    }
+    setSearchHistory([])
+  }
+
+  const signOut = async () => {
+    const client = supabase
+    if (!client) return
+    setDataError('')
+    const { error } = await client.auth.signOut()
+    if (error) setDataError(`Could not sign out: ${error.message}`)
   }
 
   const sendFollowUp = async () => {
@@ -297,6 +445,84 @@ function App() {
     }
   }
 
+  if (authLoading) {
+    return <main className="auth-page"><div className="auth-card"><div className="brand-mark"><BrainCircuit /></div><h1>Loading your account...</h1></div></main>
+  }
+
+  if (!user) {
+    return (
+      <main className="auth-page">
+        <section className="auth-card">
+          <div className="brand-mark"><BrainCircuit /></div>
+          <p className="eyebrow">AI CONCEPT EXPLAINER</p>
+          <h1>Sign in to start learning</h1>
+          <p className="auth-description">Your searches and saved concepts will be kept securely in your Supabase account.</p>
+          {!supabase && <p className="error-banner" role="alert"><AlertCircle />Supabase is not configured. Add the Supabase URL and anon key to the app environment.</p>}
+          <div className="auth-methods" aria-label="Sign-in method">
+            <button type="button" className={authMethod === 'email' ? 'selected' : ''} onClick={() => {
+              setAuthMethod('email')
+              setOtpSent(false)
+              setAuthError('')
+              setAuthNotice('')
+            }}><Mail />Email</button>
+            <button type="button" className={authMethod === 'phone' ? 'selected' : ''} onClick={() => {
+              setAuthMethod('phone')
+              setOtpSent(false)
+              setAuthError('')
+              setAuthNotice('')
+            }}><Phone />Phone</button>
+          </div>
+          {authMethod === 'phone' && <p className="auth-hint">Phone sign-in requires an SMS provider enabled in this Supabase project. Enter your number with country code.</p>}
+          {authMethod === 'email' && <p className="auth-hint">The current Supabase email template sends a one-time sign-in link. If your email includes a code, enter it here instead.</p>}
+          <form className="auth-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+            event.preventDefault()
+            void sendOtp()
+          }}>
+            <label htmlFor="auth-contact">{authMethod === 'email' ? 'Email address' : 'Phone number'}</label>
+            <input
+              id="auth-contact"
+              type={authMethod === 'email' ? 'email' : 'tel'}
+              autoComplete={authMethod === 'email' ? 'email' : 'tel'}
+              placeholder={authMethod === 'email' ? 'you@example.com' : '+14155552671'}
+              value={authContact}
+              onChange={(event) => setAuthContact(event.target.value)}
+              required
+              disabled={!supabase || authBusy}
+            />
+            <button className="generate-button" type="submit" disabled={!supabase || authBusy}>
+              {authBusy ? 'Sending...' : authMethod === 'email' ? 'Send sign-in email' : 'Send SMS code'}
+            </button>
+          </form>
+          {otpSent && (
+            <form className="auth-form otp-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+              event.preventDefault()
+              void verifyOtp()
+            }}>
+              <label htmlFor="auth-otp">One-time code</label>
+              <input
+                id="auth-otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={8}
+                placeholder="Enter your code"
+                value={otp}
+                onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                disabled={authBusy}
+              />
+              <button className="generate-button" type="submit" disabled={authBusy}>
+                {authBusy ? 'Verifying...' : 'Verify and sign in'}
+              </button>
+              <button className="text-button" type="button" onClick={() => void sendOtp()} disabled={authBusy}>Send another email or code</button>
+            </form>
+          )}
+          {authError && <p className="error-banner" role="alert"><AlertCircle />{authError}</p>}
+          {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
+        </section>
+      </main>
+    )
+  }
+
   const isSaved = lesson ? saved.some((item) => item.topic === lesson.topic) : false
 
   const sidebar = (
@@ -304,11 +530,14 @@ function App() {
       <button className="close-menu" aria-label="Close menu" onClick={() => setMobileMenu(false)}>x</button>
       <div className="brand"><div className="brand-mark"><BrainCircuit size={22} /></div><span>AI Concept<br /><strong>Explainer</strong></span></div>
       <nav>
-        <button className={!showSaved ? 'nav-item active' : 'nav-item'} onClick={() => setShowSaved(false)}><Home />Overview</button>
-        <button className={showSaved ? 'nav-item active' : 'nav-item'} onClick={() => setShowSaved(true)}><Library />Saved concepts<span>{saved.length}</span></button>
+        <button className={!showSaved && !showHistory ? 'nav-item active' : 'nav-item'} onClick={() => { setShowSaved(false); setShowHistory(false); setMobileMenu(false) }}><Home />Overview</button>
+        <button className={showSaved ? 'nav-item active' : 'nav-item'} onClick={() => { setShowSaved(true); setShowHistory(false); setMobileMenu(false) }}><Library />Saved concepts<span>{saved.length}</span></button>
+        <button className={showHistory ? 'nav-item active' : 'nav-item'} onClick={() => { setShowHistory(true); setShowSaved(false); setMobileMenu(false) }}><HistoryIcon />Search history<span>{searchHistory.length}</span></button>
         <button className="nav-item" onClick={() => document.getElementById('quiz')?.scrollIntoView()}><Trophy />My quizzes</button>
       </nav>
-      <div className="sidebar-footer"><div className="profile"><div className="avatar">S</div><div><strong>Student</strong><small>Free plan</small></div><ChevronRight /></div></div>
+      <div className="sidebar-footer">
+        <div className="profile"><div className="avatar">{(user.email ?? user.phone ?? 'S').slice(0, 1).toUpperCase()}</div><div><strong>{user.email ?? user.phone ?? 'Student'}</strong><small>Signed in</small></div><button className="sign-out-button" onClick={() => void signOut()} aria-label="Sign out"><LogOut /></button></div>
+      </div>
     </aside>
   )
 
@@ -321,7 +550,27 @@ function App() {
   )
 
   let view
-  if (showSaved) {
+  if (showHistory) {
+    view = (
+      <section className="content saved-view">
+        <div className="page-heading history-heading"><div><p>YOUR ACTIVITY</p><h1>Search history</h1></div>
+          {searchHistory.length > 0 && <button className="clear-history-button" onClick={() => void clearSearchHistory()}><Trash2 />Clear history</button>}
+        </div>
+        {searchHistory.length === 0 ? (
+          <div className="empty-state"><HistoryIcon /><h2>No searches yet</h2><p>Your concept searches will appear here.</p></div>
+        ) : (
+          <div className="history-list">
+            {searchHistory.map((item) => (
+              <article className="history-entry" key={item.id}>
+                <div className="saved-icon"><BookOpen /></div>
+                <div><h3>{item.query}</h3><p>{item.level} · {new Date(item.created_at).toLocaleString()}</p></div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    )
+  } else if (showSaved) {
     view = (
       <section className="content saved-view">
         <div className="page-heading"><p>YOUR LIBRARY</p><h1>Saved concepts</h1></div>
@@ -395,7 +644,7 @@ function App() {
     )
   }
 
-  return <div className="app-shell">{sidebar}<main>{header}{view}</main></div>
+  return <div className="app-shell">{sidebar}<main>{header}{dataError && <p className="error-banner global-data-error" role="alert"><AlertCircle />{dataError}</p>}{view}</main></div>
 }
 
 export default App
