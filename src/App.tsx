@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import {
   AlertCircle, ArrowLeft, Bookmark, BookOpen, BrainCircuit, Check, ChevronRight, Clock3,
   GraduationCap, History as HistoryIcon, Home, Languages, Library, LogOut, Mail, Menu,
-  MessageCircle, Moon, Phone, Send, Sparkles, Trash2, Trophy, Volume2,
+  MessageCircle, Moon, Phone, Send, Sparkles, Sun, Trash2, Trophy, Volume2,
 } from 'lucide-react'
 import type { User } from '@supabase/supabase-js'
 import './App.css'
@@ -166,6 +166,7 @@ const errorMessage = (value: unknown, fallback: string) => {
 }
 
 function App() {
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('ai-concept-explainer-theme') === 'dark')
   const [topic, setTopic] = useState('')
   const [level, setLevel] = useState<Level>('Beginner')
   const [lesson, setLesson] = useState<Lesson | null>(null)
@@ -189,6 +190,10 @@ function App() {
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [followUp, setFollowUp] = useState('')
   const [chat, setChat] = useState<string[]>([])
+
+  useEffect(() => {
+    localStorage.setItem('ai-concept-explainer-theme', darkMode ? 'dark' : 'light')
+  }, [darkMode])
 
   useEffect(() => {
     const client = supabase
@@ -624,7 +629,7 @@ function App() {
     <header>
       <button className="menu-button" aria-label="Open menu" onClick={() => setMobileMenu(true)}><Menu /></button>
       <div className="search-box"><BrainCircuit /><input value={topic} onChange={(event) => setTopic(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void explain()} placeholder="Search a concept..." /></div>
-      <div className="header-actions"><button aria-label="Toggle theme"><Moon /></button><div className="streak"><span>7</span><small>day streak</small></div></div>
+      <div className="header-actions"><button aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} aria-pressed={darkMode} onClick={() => setDarkMode((value) => !value)}>{darkMode ? <Sun /> : <Moon />}</button><div className="streak"><span>7</span><small>day streak</small></div></div>
     </header>
   )
 
@@ -723,7 +728,7 @@ function App() {
     )
   }
 
-  return <div className="app-shell">{sidebar}<main>{header}{dataError && <p className="error-banner global-data-error" role="alert"><AlertCircle />{dataError}</p>}{view}</main></div>
+  return <div className={darkMode ? 'app-shell dark-theme' : 'app-shell'}>{sidebar}<main>{header}{dataError && <p className="error-banner global-data-error" role="alert"><AlertCircle />{dataError}</p>}{view}</main></div>
 }
 
 export default App
