@@ -127,6 +127,17 @@ const toIndianPhoneNumber = (value: string) => {
   const mobileNumber = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits
   return /^[6-9]\d{9}$/.test(mobileNumber) ? `+91${mobileNumber}` : null
 }
+const getOtpSendError = (method: 'email' | 'phone', message: string) => {
+  if (method === 'phone' && /unsupported phone provider/i.test(message)) {
+    return 'Phone OTP is not configured for this project. Enable Supabase Phone sign-in and configure an SMS provider such as Twilio with its credentials in Supabase.'
+  }
+  if (/rate limit|too many requests/i.test(message)) {
+    return method === 'email'
+      ? 'Supabase built-in email delivery is limited to 2 emails per hour on this project. Configure custom SMTP to raise the quota; your mail provider limits still apply.'
+      : 'The SMS sending limit was reached. Wait before retrying or review Supabase and SMS-provider quotas; they cannot be bypassed.'
+  }
+  return `Could not send a ${method === 'email' ? 'sign-in email' : 'phone code'}: ${message}`
+}
 
 const getCuratedLesson = (topic: string, level: Level): Lesson | null => {
   const key = normalizeTopic(topic)
@@ -291,12 +302,12 @@ function App() {
           })
       }
       if (result.error) {
-        setAuthError(`Could not send a sign-in code: ${result.error.message}`)
+        setAuthError(getOtpSendError(authMethod, result.error.message))
         return
       }
       setOtpSent(true)
       setAuthNotice(authMethod === 'email'
-        ? 'Check your email for a one-time sign-in link or code. You can enter the code below if your email contains one.'
+        ? 'Check your email for a one-time sign-in link. A numeric email code requires custom SMTP and an OTP template in Supabase.'
         : 'Check your phone for the one-time code.')
     } catch (error) {
       setAuthError(`Could not send a sign-in code: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
@@ -493,8 +504,8 @@ function App() {
               setAuthNotice('')
             }}><Phone />Phone</button>
           </div>
-          {authMethod === 'phone' && <p className="auth-hint">Enter a 10-digit Indian mobile number; the app adds +91. Phone sign-in also requires an SMS provider enabled in this Supabase project.</p>}
-          {authMethod === 'email' && <p className="auth-hint">The current Supabase email template sends a one-time sign-in link. If your email includes a code, enter it here instead.</p>}
+          {authMethod === 'phone' && <p className="auth-hint">Enter a 10-digit Indian mobile number; the app adds +91. Phone OTP requires Supabase Phone sign-in and an SMS provider such as Twilio to be configured.</p>}
+          {authMethod === 'email' && <p className="auth-hint">The current Supabase email template sends a one-time sign-in link. Numeric email codes require custom SMTP and an OTP template.</p>}
           <form className="auth-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault()
             void sendOtp()

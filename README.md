@@ -25,6 +25,8 @@ Email sign-in uses Supabase Auth. The app accepts an email OTP; if the project's
 
 Phone OTP is supported for Indian mobile numbers: enter the 10-digit number and the app adds `+91`. Supabase Phone sign-in and an SMS provider must be enabled and configured; this project currently has Phone sign-in disabled.
 
+The project's built-in email sender is currently limited to 2 emails per hour. Custom SMTP is required to raise that limit, and the sender's own quota still applies. Respect Supabase and SMS-provider rate limits; do not bypass them.
+
 Searches are stored with the signed-in user's ID, query, learning level, and timestamp. Row Level Security restricts each account to its own history. Users can review or clear their history in the app.
 
 ## Local development
