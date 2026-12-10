@@ -23,7 +23,7 @@ Run [supabase/schema.sql](supabase/schema.sql) in the Supabase SQL editor. The s
 
 Email sign-in uses Supabase Auth. The app accepts an email OTP; if the project's email template sends a magic link instead, following that one-time link also signs the user in. To send a numeric email OTP, configure custom SMTP and update the Magic Link or OTP email template to include `{{ .Token }}`. Add the production URL and local development URL to Supabase Auth's allowed redirect URLs.
 
-Phone OTP is supported in the app when the Supabase Phone provider and an SMS provider are enabled and configured. This project currently has Phone sign-in disabled, so phone login will not work until an SMS provider is configured in Supabase.
+Phone OTP is supported for Indian mobile numbers: enter the 10-digit number and the app adds `+91`. Supabase Phone sign-in and an SMS provider must be enabled and configured; this project currently has Phone sign-in disabled.
 
 Searches are stored with the signed-in user's ID, query, learning level, and timestamp. Row Level Security restricts each account to its own history. Users can review or clear their history in the app.
 

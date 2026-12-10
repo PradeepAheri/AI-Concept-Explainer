@@ -122,6 +122,11 @@ const conceptLibrary: Record<string, ConceptTemplate> = {
 }
 
 const normalizeTopic = (topic: string) => topic.trim().toLowerCase().replace(/[?!.]/g, '')
+const toIndianPhoneNumber = (value: string) => {
+  const digits = value.replace(/\D/g, '')
+  const mobileNumber = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits
+  return /^[6-9]\d{9}$/.test(mobileNumber) ? `+91${mobileNumber}` : null
+}
 
 const getCuratedLesson = (topic: string, level: Level): Lesson | null => {
   const key = normalizeTopic(topic)
@@ -255,8 +260,8 @@ function App() {
     const client = supabase
     if (!client) return
     const contact = authContact.trim()
-    if (authMethod === 'phone' && !/^\+[1-9]\d{7,14}$/.test(contact)) {
-      setAuthError('Enter your phone number in international format, for example +14155552671.')
+    if (authMethod === 'phone' && !toIndianPhoneNumber(contact)) {
+      setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
       return
     }
     if (authMethod === 'email' && !contact) {
@@ -268,15 +273,23 @@ function App() {
     setAuthError('')
     setAuthNotice('')
     try {
-      const result = authMethod === 'email'
-        ? await client.auth.signInWithOtp({
+      let result
+      if (authMethod === 'email') {
+        result = await client.auth.signInWithOtp({
             email: contact,
             options: { shouldCreateUser: true, emailRedirectTo: window.location.origin },
           })
-        : await client.auth.signInWithOtp({
-            phone: contact,
+      } else {
+        const phoneNumber = toIndianPhoneNumber(contact)
+        if (!phoneNumber) {
+          setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
+          return
+        }
+        result = await client.auth.signInWithOtp({
+            phone: phoneNumber,
             options: { shouldCreateUser: true },
           })
+      }
       if (result.error) {
         setAuthError(`Could not send a sign-in code: ${result.error.message}`)
         return
@@ -304,9 +317,17 @@ function App() {
     setAuthBusy(true)
     setAuthError('')
     try {
-      const result = authMethod === 'email'
-        ? await client.auth.verifyOtp({ email: authContact.trim(), token, type: 'email' })
-        : await client.auth.verifyOtp({ phone: authContact.trim(), token, type: 'sms' })
+      let result
+      if (authMethod === 'email') {
+        result = await client.auth.verifyOtp({ email: authContact.trim(), token, type: 'email' })
+      } else {
+        const phoneNumber = toIndianPhoneNumber(authContact)
+        if (!phoneNumber) {
+          setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
+          return
+        }
+        result = await client.auth.verifyOtp({ phone: phoneNumber, token, type: 'sms' })
+      }
       if (result.error) {
         setAuthError(`Code verification failed: ${result.error.message}`)
         return
@@ -472,23 +493,46 @@ function App() {
               setAuthNotice('')
             }}><Phone />Phone</button>
           </div>
-          {authMethod === 'phone' && <p className="auth-hint">Phone sign-in requires an SMS provider enabled in this Supabase project. Enter your number with country code.</p>}
+          {authMethod === 'phone' && <p className="auth-hint">Enter a 10-digit Indian mobile number; the app adds +91. Phone sign-in also requires an SMS provider enabled in this Supabase project.</p>}
           {authMethod === 'email' && <p className="auth-hint">The current Supabase email template sends a one-time sign-in link. If your email includes a code, enter it here instead.</p>}
           <form className="auth-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault()
             void sendOtp()
           }}>
-            <label htmlFor="auth-contact">{authMethod === 'email' ? 'Email address' : 'Phone number'}</label>
-            <input
-              id="auth-contact"
-              type={authMethod === 'email' ? 'email' : 'tel'}
-              autoComplete={authMethod === 'email' ? 'email' : 'tel'}
-              placeholder={authMethod === 'email' ? 'you@example.com' : '+14155552671'}
-              value={authContact}
-              onChange={(event) => setAuthContact(event.target.value)}
-              required
-              disabled={!supabase || authBusy}
-            />
+            <label htmlFor="auth-contact">{authMethod === 'email' ? 'Email address' : 'Indian mobile number'}</label>
+            {authMethod === 'email' ? (
+              <input
+                id="auth-contact"
+                type="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={authContact}
+                onChange={(event) => setAuthContact(event.target.value)}
+                required
+                disabled={!supabase || authBusy}
+              />
+            ) : (
+              <div className="phone-field">
+                <span aria-label="India country code">+91</span>
+                <input
+                  id="auth-contact"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  pattern="[6-9][0-9]{9}"
+                  maxLength={10}
+                  placeholder="98765 43210"
+                  value={authContact}
+                  onChange={(event) => {
+                    const digits = event.target.value.replace(/\D/g, '')
+                    const mobileNumber = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits
+                    setAuthContact(mobileNumber.slice(0, 10))
+                  }}
+                  required
+                  disabled={!supabase || authBusy}
+                />
+              </div>
+            )}
             <button className="generate-button" type="submit" disabled={!supabase || authBusy}>
               {authBusy ? 'Sending...' : authMethod === 'email' ? 'Send sign-in email' : 'Send SMS code'}
             </button>
