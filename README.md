@@ -1,46 +1,179 @@
 # AI Concept Explainer
 
-A React and TypeScript learning app that uses Gemini for explanations and Supabase for saved concepts.
+### Making Complex Concepts Simple with Artificial Intelligence
 
-## Environment variables
+AI Concept Explainer is an AI-powered educational web application designed to simplify the learning experience by transforming complex technical and academic concepts into easy-to-understand explanations.
 
-Copy `.env.example` to `.env.local` and set:
+Powered by Google's Gemini API, the application helps students explore unfamiliar topics, understand difficult concepts, and learn through interactive AI-generated responses.
+
+**Live Application:** https://ai-concept-explainer-pi.vercel.app/
+
+**GitHub Repository:** https://github.com/PradeepAheri/AI-Concept-Explainer
+
+---
+
+## Project Overview
+
+Understanding complex concepts can sometimes be challenging, especially when students encounter technical terminology and lengthy explanations.
+
+AI Concept Explainer addresses this challenge by providing an interactive platform where users can enter any concept and receive simplified, AI-generated explanations.
+
+The application aims to make learning more accessible, interactive, and efficient through Generative AI.
+
+## Key Features
+
+- **AI-Powered Explanations:** Generates easy-to-understand explanations using Google's Gemini API.
+- **Interactive Learning:** Allows users to explore concepts through follow-up questions.
+- **Simplified Understanding:** Helps break down complex topics into understandable information.
+- **User Authentication:** Supports user authentication through Supabase.
+- **Learning History:** Supports saving and revisiting previously explored concepts.
+- **Web-Based Accessibility:** Access the application through a web browser.
+- **Responsive Interface:** Provides an interactive user experience across supported screen sizes.
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| React.js | Frontend development |
+| TypeScript | Type-safe application development |
+| Google Gemini API | AI-powered explanation generation |
+| Vercel Serverless Functions | Backend API processing |
+| Supabase | Database and authentication |
+| Google AI Studio | AI experimentation and development |
+| Vite | Development and build tooling |
+| Vercel | Deployment and hosting |
+| Git & GitHub | Version control |
+
+## System Architecture
+
+The application follows a frontend, serverless backend, and external AI service architecture.
+
+1. **User Input:** The user enters a concept or question through the application.
+2. **Frontend Processing:** React and TypeScript capture the input and send an API request.
+3. **Backend Processing:** Vercel Serverless Functions receive and process the request.
+4. **AI Integration:** The backend securely communicates with Google's Gemini API.
+5. **Response Generation:** Gemini generates an explanation based on the submitted prompt.
+6. **Output Display:** The generated explanation is returned to the frontend and displayed to the user.
+7. **Data Management:** Supabase supports authentication and the storage of learning-related information.
+
+## Project Structure
 
 ```text
-GEMINI_API_KEY=your_gemini_api_key
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+AI-Concept-Explainer/
+│
+├── api/
+│   ├── explain.ts
+│   └── followup.ts
+│
+├── src/
+│   ├── components/
+│   ├── pages/
+│   ├── services/
+│   └── ...
+│
+├── public/
+├── package.json
+├── vite.config.ts
+├── tsconfig.json
+├── vercel.json
+└── README.md
 ```
 
-For Vercel, set `GEMINI_API_KEY` as a server-side environment variable and set both `VITE_SUPABASE_*` variables for the web build.
-Keep the Gemini key server-side; do not rename it to a `VITE_` variable. This project’s Gemini API requires an authorization key bound to a service account with Gemini API access. A standard API key can return `403 PERMISSION_DENIED`.
+*Note: The structure above is illustrative. Adjust it to match the actual folders and files in your repository.*
 
-Local Vite development serves the `/api/explain` and `/api/followup` routes using the same server-side Gemini integration as Vercel.
+## Getting Started
 
-## Supabase setup
+Follow these steps to run the project locally.
 
-Run [supabase/schema.sql](supabase/schema.sql) in the Supabase SQL editor. The schema enables user-scoped RLS for saved concepts and search history. Users can continue without OTP through an anonymous Supabase guest session; the entered email or phone is not verified, linked, or stored. Guest history cannot be recovered after signing out or clearing browser data. Verified email/phone sign-in remains available when providers are configured.
+### 1. Clone the Repository
 
-Email sign-in uses Supabase Auth. The app accepts an email OTP; if the project's email template sends a magic link instead, following that one-time link also signs the user in. To send a numeric email OTP, configure custom SMTP and update the Magic Link or OTP email template to include `{{ .Token }}`. Add the production URL and local development URL to Supabase Auth's allowed redirect URLs.
+```bash
+git clone https://github.com/PradeepAheri/AI-Concept-Explainer.git
+```
 
-Phone OTP is supported for Indian mobile numbers: enter the 10-digit number and the app adds `+91`. Supabase Phone sign-in and an SMS provider must be enabled and configured; this project currently has Phone sign-in disabled.
+### 2. Navigate to the Project Directory
 
-The project's built-in email sender is currently limited to 2 emails per hour. Custom SMTP is required to raise that limit, and the sender's own quota still applies. Respect Supabase and SMS-provider rate limits; do not bypass them.
+```bash
+cd AI-Concept-Explainer
+```
 
-Anonymous guest sessions are still subject to Supabase's rate limits. Enable CAPTCHA in Supabase Auth if needed to protect public guest sign-in from abuse.
+### 3. Install Dependencies
 
-Searches are stored with the signed-in user's ID, query, learning level, and timestamp. Row Level Security restricts each account to its own history. Users can review or clear their history in the app.
-
-## Local development
-
-```powershell
+```bash
 npm install
+```
+
+### 4. Configure Environment Variables
+
+Create a `.env.local` file in the project root and configure the required environment variables.
+
+Example:
+
+```env
+GEMINI_API_KEY=your_gemini_api_key
+```
+
+Add the Supabase environment variables required by your application.
+
+**Security Note:** Never expose your Gemini API key in frontend code or commit secret environment files to GitHub.
+
+### 5. Run the Development Server
+
+```bash
 npm run dev
 ```
 
-## Production build
+Open the local URL displayed in your terminal to access the application.
 
-```powershell
-npm run build
-npm run lint
-```
+## Advantages
+
+- Makes complex learning topics easier to understand.
+- Provides quick AI-generated explanations.
+- Encourages interactive and self-paced learning.
+- Integrates modern Generative AI technology.
+- Provides a foundation for future educational features.
+
+## Limitations
+
+- Requires an internet connection for AI-powered functionality.
+- AI-generated responses may occasionally contain inaccurate information.
+- API usage may be subject to rate limits and costs.
+- Explanation quality depends on the quality of the user's input and AI response.
+
+## Future Enhancements
+
+Potential improvements include:
+
+- AI-generated quizzes and practice questions.
+- Text-to-speech functionality.
+- Visual explanations using diagrams and flowcharts.
+- Personalized learning paths.
+- Difficulty-level selection (Beginner, Intermediate, Advanced).
+- Downloadable notes and PDF generation.
+- Multilingual concept explanations.
+
+## Learning Outcomes
+
+Through this project, we gained practical experience in:
+
+- Integrating Generative AI using Google's Gemini API.
+- Developing interactive web applications using React and TypeScript.
+- Implementing serverless backend functionality.
+- Working with database and authentication services.
+- Managing environment variables and API security.
+- Deploying applications using Vercel.
+- Collaborating and managing source code using GitHub.
+
+## Acknowledgements
+
+We sincerely thank our Head of Department, **Dr. Sarvamangala D R**, our Course Coordinator, **R Swasthik**, and the **School of Computer Science and Engineering, REVA University**, for their guidance, encouragement, and support.
+
+## Contributors
+
+Developed as a collaborative project by students of the School of Computer Science and Engineering, REVA University.
+
+---
+
+### Built with curiosity, powered by AI, and designed to make learning simpler.
+
+**AI Concept Explainer – Understand More. Learn Better.**
