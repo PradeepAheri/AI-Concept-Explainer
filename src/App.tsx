@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertCircle, ArrowLeft, Bookmark, BookOpen, BrainCircuit, Check, ChevronRight, Clock3,
-  GraduationCap, History as HistoryIcon, Home, Languages, Library, LogOut, Mail, Menu,
-  MessageCircle, Moon, Phone, Send, Sparkles, Sun, Trash2, Trophy, Volume2,
+  GraduationCap, History as HistoryIcon, Home, Languages, Library, Menu,
+  MessageCircle, Moon, Send, Sparkles, Sun, Trash2, Trophy, Volume2,
 } from 'lucide-react'
 import type { User } from '@supabase/supabase-js'
 import './App.css'
@@ -122,22 +122,6 @@ const conceptLibrary: Record<string, ConceptTemplate> = {
 }
 
 const normalizeTopic = (topic: string) => topic.trim().toLowerCase().replace(/[?!.]/g, '')
-const toIndianPhoneNumber = (value: string) => {
-  const digits = value.replace(/\D/g, '')
-  const mobileNumber = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits
-  return /^[6-9]\d{9}$/.test(mobileNumber) ? `+91${mobileNumber}` : null
-}
-const getOtpSendError = (method: 'email' | 'phone', message: string) => {
-  if (method === 'phone' && /unsupported phone provider/i.test(message)) {
-    return 'Phone OTP is not configured for this project. Enable Supabase Phone sign-in and configure an SMS provider such as Twilio with its credentials in Supabase.'
-  }
-  if (/rate limit|too many requests/i.test(message)) {
-    return method === 'email'
-      ? 'Supabase built-in email delivery is limited to 2 emails per hour on this project. Configure custom SMTP to raise the quota; your mail provider limits still apply.'
-      : 'The SMS sending limit was reached. Wait before retrying or review Supabase and SMS-provider quotas; they cannot be bypassed.'
-  }
-  return `Could not send a ${method === 'email' ? 'sign-in email' : 'phone code'}: ${message}`
-}
 
 const getCuratedLesson = (topic: string, level: Level): Lesson | null => {
   const key = normalizeTopic(topic)
@@ -175,14 +159,6 @@ function App() {
   const [saved, setSaved] = useState<Lesson[]>([])
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([])
   const [user, setUser] = useState<User | null>(null)
-  const [authLoading, setAuthLoading] = useState(Boolean(supabase))
-  const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email')
-  const [authContact, setAuthContact] = useState('')
-  const [otp, setOtp] = useState('')
-  const [otpSent, setOtpSent] = useState(false)
-  const [authBusy, setAuthBusy] = useState(false)
-  const [authError, setAuthError] = useState('')
-  const [authNotice, setAuthNotice] = useState('')
   const [dataError, setDataError] = useState('')
   const [showSaved, setShowSaved] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
@@ -204,7 +180,6 @@ function App() {
       if (!active) return
       const sessionUser = session?.user ?? null
       setUser(sessionUser)
-      setAuthLoading(false)
       if (!sessionUser) {
         setSaved([])
         setSearchHistory([])
@@ -217,9 +192,16 @@ function App() {
     })
     void client.auth.getSession().then(({ data, error }) => {
       if (!active) return
-      if (error) setAuthError(`Could not restore your sign-in: ${error.message}`)
-      setUser(data.session?.user ?? null)
-      setAuthLoading(false)
+      if (error) setDataError(`Could not restore your session: ${error.message}`)
+      const sessionUser = data.session?.user ?? null
+      setUser(sessionUser)
+      if (!sessionUser) {
+        void client.auth.signInAnonymously().then(({ data: guestData, error: guestError }) => {
+          if (!active) return
+          if (guestError) setDataError(`Could not start guest access: ${guestError.message}`)
+          else if (guestData.session?.user) setUser(guestData.session.user)
+        })
+      }
     })
 
     return () => {
@@ -259,138 +241,10 @@ function App() {
     }
   }, [userId])
 
-  const sendOtp = async () => {
-    const client = supabase
-    if (!client) return
-    const contact = authContact.trim()
-    if (authMethod === 'phone' && !toIndianPhoneNumber(contact)) {
-      setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
-      return
-    }
-    if (authMethod === 'email' && !contact) {
-      setAuthError('Enter your email address.')
-      return
-    }
-
-    setAuthBusy(true)
-    setAuthError('')
-    setAuthNotice('')
-    try {
-      let result
-      if (authMethod === 'email') {
-        result = await client.auth.signInWithOtp({
-            email: contact,
-            options: { shouldCreateUser: true, emailRedirectTo: window.location.origin },
-          })
-      } else {
-        const phoneNumber = toIndianPhoneNumber(contact)
-        if (!phoneNumber) {
-          setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
-          return
-        }
-        result = await client.auth.signInWithOtp({
-            phone: phoneNumber,
-            options: { shouldCreateUser: true },
-          })
-      }
-      if (result.error) {
-        setAuthError(getOtpSendError(authMethod, result.error.message))
-        return
-      }
-      setOtpSent(true)
-      setAuthNotice(authMethod === 'email'
-        ? 'Check your email for a one-time sign-in link. A numeric email code requires custom SMTP and an OTP template in Supabase.'
-        : 'Check your phone for the one-time code.')
-    } catch (error) {
-      setAuthError(`Could not send a sign-in code: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
-    } finally {
-      setAuthBusy(false)
-    }
-  }
-
-  const continueAsGuest = async () => {
-    const client = supabase
-    if (!client) return
-    const contact = authContact.trim()
-    if (authMethod === 'email' && !contact) {
-      setAuthError('Enter an email address to continue as a guest.')
-      return
-    }
-    if (authMethod === 'phone' && !toIndianPhoneNumber(contact)) {
-      setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
-      return
-    }
-
-    setAuthBusy(true)
-    setAuthError('')
-    setAuthNotice('')
-    try {
-      const { data, error } = await client.auth.signInAnonymously()
-      if (error) {
-        setAuthError(`Could not start guest access: ${error.message}`)
-        return
-      }
-      if (!data.session?.user) {
-        setAuthError('Guest access did not return a session. Please try again.')
-        return
-      }
-      setUser(data.session.user)
-    } catch (error) {
-      setAuthError(`Could not start guest access: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
-    } finally {
-      setAuthBusy(false)
-    }
-  }
-
-  const verifyOtp = async () => {
-    const client = supabase
-    if (!client) return
-    const token = otp.trim()
-    if (!token) {
-      setAuthError('Enter the one-time code from your message.')
-      return
-    }
-
-    setAuthBusy(true)
-    setAuthError('')
-    try {
-      let result
-      if (authMethod === 'email') {
-        result = await client.auth.verifyOtp({ email: authContact.trim(), token, type: 'email' })
-      } else {
-        const phoneNumber = toIndianPhoneNumber(authContact)
-        if (!phoneNumber) {
-          setAuthError('Enter a valid 10-digit Indian mobile number starting with 6 through 9.')
-          return
-        }
-        result = await client.auth.verifyOtp({ phone: phoneNumber, token, type: 'sms' })
-      }
-      if (result.error) {
-        setAuthError(`Code verification failed: ${result.error.message}`)
-        return
-      }
-      if (!result.data.session?.user) {
-        setAuthError('The code was accepted, but no signed-in session was returned. Please request a new code.')
-        return
-      }
-      setUser(result.data.session.user)
-      setOtpSent(false)
-      setOtp('')
-    } catch (error) {
-      setAuthError(`Code verification failed: ${error instanceof Error ? error.message : 'Unexpected error.'}`)
-    } finally {
-      setAuthBusy(false)
-    }
-  }
-
   const explain = async (selectedTopic = topic) => {
     const cleanTopic = selectedTopic.trim()
     if (!cleanTopic) return
     const client = supabase
-    if (!client || !user) {
-      setAuthError('Sign in with email or phone to search and save your learning history.')
-      return
-    }
     setLoading(true)
     setAiError('')
     setDataError('')
@@ -399,15 +253,17 @@ function App() {
     setShowHistory(false)
     setAnswers({})
     setChat([])
-    const { data: historyItem, error: historyError } = await client
-      .from('search_history')
-      .insert({ user_id: user.id, query: cleanTopic, level })
-      .select('id, query, level, created_at')
-      .single()
-    if (historyError) {
-      setDataError(`This search could not be saved to your history: ${historyError.message}`)
-    } else {
-      setSearchHistory((items) => [historyItem as SearchHistoryEntry, ...items].slice(0, 100))
+    if (client && user) {
+      const { data: historyItem, error: historyError } = await client
+        .from('search_history')
+        .insert({ user_id: user.id, query: cleanTopic, level })
+        .select('id, query, level, created_at')
+        .single()
+      if (historyError) {
+        setDataError(`This search could not be saved to your history: ${historyError.message}`)
+      } else {
+        setSearchHistory((items) => [historyItem as SearchHistoryEntry, ...items].slice(0, 100))
+      }
     }
     try {
       const response = await fetch('/api/explain', {
@@ -461,14 +317,6 @@ function App() {
     setSearchHistory([])
   }
 
-  const signOut = async () => {
-    const client = supabase
-    if (!client) return
-    setDataError('')
-    const { error } = await client.auth.signOut()
-    if (error) setDataError(`Could not sign out: ${error.message}`)
-  }
-
   const sendFollowUp = async () => {
     if (!followUp.trim() || !lesson) return
     const question = followUp
@@ -503,110 +351,6 @@ function App() {
     }
   }
 
-  if (authLoading) {
-    return <main className="auth-page"><div className="auth-card"><div className="brand-mark"><BrainCircuit /></div><h1>Loading your account...</h1></div></main>
-  }
-
-  if (!user) {
-    return (
-      <main className="auth-page">
-        <section className="auth-card">
-          <div className="brand-mark"><BrainCircuit /></div>
-          <p className="eyebrow">AI CONCEPT EXPLAINER</p>
-          <h1>Continue to your learning</h1>
-          <p className="auth-description">Enter an email or Indian mobile number to open a guest session without OTP. The contact is not verified, linked to the session, or stored; guest history is only recoverable in this browser.</p>
-          {!supabase && <p className="error-banner" role="alert"><AlertCircle />Supabase is not configured. Add the Supabase URL and anon key to the app environment.</p>}
-          <div className="auth-methods" aria-label="Sign-in method">
-            <button type="button" className={authMethod === 'email' ? 'selected' : ''} onClick={() => {
-              setAuthMethod('email')
-              setOtpSent(false)
-              setAuthError('')
-              setAuthNotice('')
-            }}><Mail />Email</button>
-            <button type="button" className={authMethod === 'phone' ? 'selected' : ''} onClick={() => {
-              setAuthMethod('phone')
-              setOtpSent(false)
-              setAuthError('')
-              setAuthNotice('')
-            }}><Phone />Phone</button>
-          </div>
-          {authMethod === 'phone' && <p className="auth-hint">Enter a 10-digit Indian mobile number; the app adds +91. Verified SMS sign-in requires Supabase Phone sign-in and an SMS provider such as Twilio.</p>}
-          {authMethod === 'email' && <p className="auth-hint">Verified email sign-in currently sends a one-time link. Numeric email codes require custom SMTP and an OTP template.</p>}
-          <form className="auth-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
-            event.preventDefault()
-            void continueAsGuest()
-          }}>
-            <label htmlFor="auth-contact">{authMethod === 'email' ? 'Email address' : 'Indian mobile number'}</label>
-            {authMethod === 'email' ? (
-              <input
-                id="auth-contact"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                value={authContact}
-                onChange={(event) => setAuthContact(event.target.value)}
-                required
-                disabled={!supabase || authBusy}
-              />
-            ) : (
-              <div className="phone-field">
-                <span aria-label="India country code">+91</span>
-                <input
-                  id="auth-contact"
-                  type="tel"
-                  inputMode="numeric"
-                  autoComplete="tel-national"
-                  pattern="[6-9][0-9]{9}"
-                  maxLength={10}
-                  placeholder="98765 43210"
-                  value={authContact}
-                  onChange={(event) => {
-                    const digits = event.target.value.replace(/\D/g, '')
-                    const mobileNumber = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits
-                    setAuthContact(mobileNumber.slice(0, 10))
-                  }}
-                  required
-                  disabled={!supabase || authBusy}
-                />
-              </div>
-            )}
-            <button className="generate-button" type="submit" disabled={!supabase || authBusy}>
-              {authBusy ? 'Opening guest session...' : 'Continue without OTP'}
-            </button>
-            <button className="text-button" type="button" onClick={() => void sendOtp()} disabled={!supabase || authBusy}>
-              {authMethod === 'email' ? 'Use verified email sign-in instead' : 'Use verified SMS sign-in instead'}
-            </button>
-          </form>
-          {otpSent && (
-            <form className="auth-form otp-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
-              event.preventDefault()
-              void verifyOtp()
-            }}>
-              <label htmlFor="auth-otp">One-time code</label>
-              <input
-                id="auth-otp"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={8}
-                placeholder="Enter your code"
-                value={otp}
-                onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 8))}
-                disabled={authBusy}
-              />
-              <button className="generate-button" type="submit" disabled={authBusy}>
-                {authBusy ? 'Verifying...' : 'Verify and sign in'}
-              </button>
-              <button className="text-button" type="button" onClick={() => void sendOtp()} disabled={authBusy}>Send another email or code</button>
-            </form>
-          )}
-          {authError && <p className="error-banner" role="alert"><AlertCircle />{authError}</p>}
-          {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
-        </section>
-      </main>
-    )
-  }
-
   const isSaved = lesson ? saved.some((item) => item.topic === lesson.topic) : false
 
   const sidebar = (
@@ -620,7 +364,7 @@ function App() {
         <button className="nav-item" onClick={() => document.getElementById('quiz')?.scrollIntoView()}><Trophy />My quizzes</button>
       </nav>
       <div className="sidebar-footer">
-        <div className="profile"><div className="avatar">{(user.is_anonymous ? 'G' : (user.email ?? user.phone ?? 'S')).slice(0, 1).toUpperCase()}</div><div><strong>{user.is_anonymous ? 'Guest learner' : (user.email ?? user.phone ?? 'Student')}</strong><small>{user.is_anonymous ? 'Demo session' : 'Signed in'}</small></div><button className="sign-out-button" onClick={() => void signOut()} aria-label="Sign out"><LogOut /></button></div>
+        <div className="profile"><div className="avatar">L</div><div><strong>Learner</strong><small>Guest session</small></div></div>
       </div>
     </aside>
   )
