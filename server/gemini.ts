@@ -32,10 +32,11 @@ async function generateText(
     )
   }
 
+  const model = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash'
   let response: Response
   try {
     response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
         headers: {
@@ -139,20 +140,68 @@ export async function explainTopic(body: unknown, apiKey?: string) {
 Topic: ${topic}
 Learning Level: ${level}
 Preferred Language: ${language}
-Return valid JSON only, with keys topic, level, definition, explanation, key_points, working_steps, real_world_examples, advantages, disadvantages, summary, quiz.
-quiz must contain five objects with question, options (4 strings), correct_answer, explanation. Use accurate information and adapt to the learning level. If a topic is ambiguous, briefly state the interpretation you are using.`
+Return one valid JSON object only. Do not use Markdown or add text before or after the JSON.
+Required keys: topic, level, definition, explanation, key_points, working_steps, real_world_examples, advantages, disadvantages, summary, quiz.
+All array values must be arrays of strings. quiz must contain exactly five objects. Each quiz object must contain question (string), options (array of exactly four strings), correct_answer (one of those four strings), and explanation (string).
+Set level exactly to "${level}" and adapt every section to the "${level}" learning level.
+Use accurate information and adapt to the learning level. If a topic is ambiguous, briefly state the interpretation you are using.`
 
-  const text = await generateText(
-    prompt,
-    { responseMimeType: 'application/json', temperature: 0.4 },
-    apiKey,
-  )
-
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    throw new GeminiError('Gemini returned malformed lesson JSON. Please retry.', 502, 'GEMINI_INVALID_JSON')
+  const parseLesson = (text: string) => {
+    let candidate = text.trim()
+    candidate = candidate
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim()
+    if (!candidate.startsWith('{')) {
+      const start = candidate.indexOf('{')
+      const end = candidate.lastIndexOf('}')
+      if (start >= 0 && end > start) candidate = candidate.slice(start, end + 1)
+    }
+    return JSON.parse(candidate) as unknown
   }
+
+  const isStringArray = (value: unknown) =>
+    Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+  const isValidLesson = (value: unknown) => {
+    if (!isRecord(value)) return false
+    const stringKeys = ['topic', 'definition', 'explanation', 'summary']
+    if (!stringKeys.every((key) => typeof value[key] === 'string')) return false
+    if (value.level !== level) return false
+    if (!['key_points', 'working_steps', 'real_world_examples', 'advantages', 'disadvantages']
+      .every((key) => isStringArray(value[key]))) return false
+    if (!Array.isArray(value.quiz) || value.quiz.length !== 5) return false
+    return value.quiz.every((question) =>
+      isRecord(question) &&
+      typeof question.question === 'string' &&
+      isStringArray(question.options) &&
+      question.options.length === 4 &&
+      typeof question.correct_answer === 'string' &&
+      question.options.includes(question.correct_answer) &&
+      typeof question.explanation === 'string',
+    )
+  }
+
+  let lastMalformedError: unknown
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const text = await generateText(
+        attempt === 0
+          ? prompt
+          : `${prompt}\nYour previous response was malformed or incomplete. Return only the corrected JSON object.`,
+        { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 4096 },
+        apiKey,
+      )
+      const lesson = parseLesson(text)
+      if (!isValidLesson(lesson)) throw new Error('Incomplete lesson')
+      return lesson
+    } catch (error) {
+      lastMalformedError = error
+    }
+  }
+
+  console.error('Gemini returned malformed or incomplete lesson JSON.', lastMalformedError)
+  throw new GeminiError('Gemini returned malformed lesson JSON. Please retry.', 502, 'GEMINI_INVALID_JSON')
 }
 
 export async function answerFollowup(body: unknown, apiKey?: string) {
