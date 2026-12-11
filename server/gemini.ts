@@ -196,6 +196,7 @@ Use accurate information and adapt to the learning level. If a topic is ambiguou
       if (!isValidLesson(lesson)) throw new Error('Incomplete lesson')
       return lesson
     } catch (error) {
+      if (error instanceof GeminiError) throw error
       lastMalformedError = error
     }
   }
